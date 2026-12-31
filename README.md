@@ -80,6 +80,11 @@ questions and changes nothing until you confirm.
   the server is sent; the check can be switched off.
 - **HTTPS built in:** Let's Encrypt, a self-signed certificate, your own
   certificate files, or plain HTTP behind a reverse proxy.
+- **Dynamic DNS:** for servers whose public IP changes. A host name at
+  [ipv64.net](https://ipv64.net) (free) is kept pointing at the server: the
+  public IP is checked every 5 minutes, and ipv64.net is told only when it
+  changed. Set it up under Server → Dynamic DNS with the domain and its Domain
+  Update Token.
 - **Backup and restore:** all settings, peers and users as one file
   (Settings → Upkeep), to restore on this or a new server.
 
@@ -328,7 +333,7 @@ listen addresses and `web.tls`, which need `sudo systemctl restart ghostwire`.
 | File | Content |
 |---|---|
 | `GHOSTWIRE` | the program |
-| `config.json` | all settings, server key, peers, pending setup links with their PINs, user password hashes, authenticator app secrets, passkeys, recovery code and token hashes (0600) |
+| `config.json` | all settings, server key, peers, pending setup links with their PINs, user password hashes, authenticator app secrets, passkeys, recovery code and token hashes, the Dynamic DNS update token (0600) |
 | `config.json.bak-*` | copies of `config.json` made by `update`; the newest 3 are kept, and Settings → Upkeep lists and removes them |
 | `stats.json` | traffic and connection history per peer |
 | `geo-country.mmdb`, `geo-asn.mmdb` | DB-IP Lite databases for country and network lookups |
@@ -379,6 +384,7 @@ GET    /peers/{id}/stats?range=…        GET /peers/{id}/sessions?limit=100
 GET    /peers/{id}/latency               (24 h, one point per 5 minutes)
 GET    /peers/{id}/setup (not read-only) DELETE /peers/{id}/setup
 GET    /settings       PATCH /settings   POST /restart   POST /updates/check
+GET    /dyndns         PATCH /dyndns     POST /dyndns/update         (Dynamic DNS with ipv64.net)
 GET    /logs?level=&limit=&audit=1       GET /logs/download
 signed in: GET|POST /tokens · DELETE /tokens/{id} · GET /backup · POST /restore
 signed in: GET|DELETE /update-backups · DELETE /update-backups/{name}   (config copies made by update)
@@ -397,6 +403,12 @@ daily check off;
 `POST /updates/check` checks now. `GET /auth/me` has `updateAvailable` with
 the newer version while there is one, and `upToDate: true` when the last check
 found nothing newer.
+
+`GET /dyndns` returns the Dynamic DNS settings and, while it is on, `status`
+with the public addresses, the last check and the last error. The update
+token is never returned, only `hasToken`. `PATCH /dyndns` takes `{"enabled",
+"domain", "token", "ipv4", "ipv6"}`, any of them, and answers with the result
+of the first update. `POST /dyndns/update` sends the addresses now.
 
 Traffic is reported from the peer's point of view: `down` is what the peer
 downloaded, `up` is what it uploaded.
