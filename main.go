@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -225,9 +226,10 @@ func run(configPath string) error {
 
 	speeds := newSpeeds(store, kernel)
 	auth := newAuth(store)
+	dyndns := newDynDNS(cfg.DynDNS, func() (netip.Addr, bool) { return uplinkIPv6(kernel.Uplink(store.Get(), true)) })
 	app := &App{
 		store: store, kernel: kernel, recon: recon, stats: stats, speeds: speeds, auth: auth, tls: webTLS,
-		logPath: logPath, logw: logw, geo: geo, updates: newUpdater(cfg.Updates), started: time.Now(), shutdown: shutdown,
+		logPath: logPath, logw: logw, geo: geo, updates: newUpdater(cfg.Updates), dyndns: dyndns, started: time.Now(), shutdown: shutdown,
 		webAddrs: []string{cfg.Web.Listen}, dns: dns,
 	}
 	if cfg.Web.HTTPListen != "" && cfg.Web.TLS.Mode != "off" {
@@ -235,13 +237,14 @@ func run(configPath string) error {
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(6)
+	wg.Add(7)
 	go func() { defer wg.Done(); recon.Run(stop) }()
 	go func() { defer wg.Done(); stats.Run(stop) }()
 	go func() { defer wg.Done(); speeds.Run(stop) }()
 	go func() { defer wg.Done(); stats.RunPings(stop) }()
 	go func() { defer wg.Done(); geo.Run(stop) }()
 	go func() { defer wg.Done(); app.updates.Run(stop) }()
+	go func() { defer wg.Done(); dyndns.Run(stop) }()
 	go func() {
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()

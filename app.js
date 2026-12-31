@@ -1458,6 +1458,7 @@
     const parts = [l.msg.charAt(0).toUpperCase() + l.msg.slice(1)];
     if (l.peer) parts.push(': ' + l.peer);
     if (l.token) parts.push(': ' + l.token);
+    if (l.from && l.to) parts.push(': ' + l.from + ' → ' + l.to);
     if (l.fields && l.fields.length) parts.push(' (' + l.fields.join(', ') + ')');
     parts.push(' · ' + (l.actor || ''));
     return parts.join('');
@@ -1972,6 +1973,7 @@
           if (c.ok) { const iso = c.detail.replace(/^applied /, ''); t.status = ago(iso); t.title = fmtStamp(iso); } else t.status = 'Out of sync';
           break;
         case 'Latency check': t.status = c.ok ? 'Tunnel ping works' : 'Failing'; break;
+        case 'Dynamic DNS': if (c.ok) { t.status = 'Up to date'; t.raw = c.detail; } else t.status = 'Failing'; break;
       }
       return t;
     });
@@ -1994,8 +1996,98 @@
         t.problem ? h('div', { class: 'p' }, t.problem) : null)))));
   }
 
+  // ---------- dynamic DNS ----------
+
+  // dyndnsCard keeps a host name at ipv64.net pointing at this server. The
+  // status part is redrawn after every answer; the form is built once, so
+  // its unsaved state survives a redraw.
+  function dyndnsCard(initial) {
+    let d = initial;
+    const card = h('section', { class: 'card', id: 'dyndns', 'aria-labelledby': 'ddh' });
+    const head = h('span', { class: 'muted' });
+    const status = h('div');
+    const err = h('p', { class: 'err-text', role: 'alert' });
+    const domain = h('input', { id: 'ddd', class: 'mono', value: d.domain, placeholder: 'myname.ipv64.de', autocapitalize: 'none', spellcheck: 'false' });
+    const token = h('input', { id: 'ddt', class: 'mono', type: 'password', autocomplete: 'off' });
+    const v4 = h('input', { type: 'checkbox', checked: d.ipv4 });
+    const v6 = h('input', { type: 'checkbox', checked: d.ipv6 });
+    const on = h('input', { type: 'checkbox', checked: d.enabled, onChange: (e) => patch({ enabled: e.target.checked }, e.target.checked ? 'Dynamic DNS on' : 'Dynamic DNS off') });
+    const saveBtn = h('button', { type: 'submit', class: 'btn primary' }, 'Save');
+    const state = formState(saveBtn);
+
+    const patch = async (body, okMsg) => {
+      err.textContent = '';
+      try {
+        d = await api('PATCH', '/dyndns', body);
+        toast(okMsg);
+        return true;
+      } catch (x) { err.textContent = x.message; return false; } finally { draw(); }
+    };
+    const save = async (e) => {
+      e.preventDefault();
+      const body = { domain: domain.value.trim().toLowerCase(), ipv4: v4.checked, ipv6: v6.checked };
+      if (token.value) body.token = token.value.trim();
+      if (await patch(body, 'Dynamic DNS saved')) { token.value = ''; state.saved(); }
+    };
+    const updateNow = async (btn) => {
+      btn.disabled = true;
+      btn.textContent = 'Updating…';
+      try {
+        d = await api('POST', '/dyndns/update');
+        if (!d.status.error) toast('ipv64.net has the current address');
+      } catch (x) { toast(x.message, true); }
+      draw();
+    };
+    const box = (label, f, wanted) => h('div', { class: f && f.prev && f.changed && Date.now() - Date.parse(f.changed) < 86400000 ? 'upbox new' : 'upbox' },
+      h('span', null, label),
+      !wanted ? h('strong', null, 'Not updated') : f && f.addr ? h('strong', { class: 'mono' }, f.addr) : h('strong', null, 'None found'));
+
+    function draw() {
+      const st = d.status || {};
+      const recent = [['IPv4', st.v4], ['IPv6', st.v6]].find(([, f]) => f && f.prev && Date.now() - Date.parse(f.changed) < 86400000);
+      on.checked = d.enabled;
+      token.placeholder = d.hasToken ? 'Saved. Leave empty to keep it' : '32 characters';
+      head.textContent = !d.enabled ? '' : st.checked ? 'Public IP checked ' + ago(st.checked) : 'First check is running';
+      fill(status,
+        d.enabled ? h('div', { class: 'upvers' },
+          h('div', { class: 'upbox' }, h('span', null, 'Host name'), h('strong', { class: 'mono' }, d.domain)),
+          box('Public IPv4', st.v4, d.ipv4),
+          box('Public IPv6', st.v6, d.ipv6)) : null,
+        d.enabled && st.error ? h('div', { class: st.code === 'quota' ? 'notice' : 'notice err', role: 'alert', style: { marginTop: '14px' } },
+          h('div', null, st.error + (st.lastOk ? ' Last worked ' + ago(st.lastOk) + '.' : ''))) : null,
+        d.enabled && !st.error && st.lastOk ? h('p', { class: 'uptodate' }, h('span', { class: 'dot ok' }),
+          recent ? recent[0] + ' changed from ' + recent[1].prev + ' to ' + recent[1].addr + ' ' + ago(recent[1].changed) + '. ipv64.net has the new address.'
+            : d.domain + ' points at this server.') : null);
+      fill(foot, state.note,
+        d.enabled ? h('button', { type: 'button', class: 'btn', onClick: (e) => updateNow(e.currentTarget) }, 'Update now') : null,
+        saveBtn);
+    }
+
+    const foot = h('div', { class: 'formfoot' });
+    fill(card,
+      h('div', { class: 'cardhead' }, h('h2', { id: 'ddh' }, 'Dynamic DNS'), head),
+      h('p', { class: 'lead' }, 'Keeps a host name pointing at this server when your provider changes its public IP. Works with a free account at ', ext('https://ipv64.net', 'ipv64.net'), '.'),
+      status,
+      h('form', { class: 'section', onSubmit: save },
+        h('div', { class: 'grid' },
+          h('div', { class: 'field' }, h('label', { htmlFor: 'ddd' }, 'Host name'), domain,
+            h('span', { class: 'hint' }, 'A domain from your ipv64.net account')),
+          h('div', { class: 'field' }, h('label', { htmlFor: 'ddt' }, 'Domain Update Token'), token,
+            h('span', { class: 'hint' }, 'At ipv64.net: Domains, your domain, Update Token. It can change only this domain'))),
+        h('div', { class: 'grid section' },
+          h('label', { class: 'check' }, v4, h('span', null, 'Update IPv4', h('br'), h('span', { class: 'hint' }, 'A record. The address this server reaches the internet with'))),
+          h('label', { class: 'check' }, v6, h('span', null, 'Update IPv6', h('br'), h('span', { class: 'hint' }, 'AAAA record. The address of the IPv6 uplink interface')))),
+        err,
+        foot),
+      h('div', { class: 'uprow' },
+        switchRow(on, 'Keep the host name up to date', 'Looks up the public IP every 5 minutes and tells ipv64.net only when it changed.')));
+    draw();
+    state.attach();
+    return card;
+  }
+
   async function viewServer(wrap) {
-    const [srv, st] = await Promise.all([api('GET', '/server'), api('GET', '/status')]);
+    const [srv, st, ddns] = await Promise.all([api('GET', '/server'), api('GET', '/status'), api('GET', '/dyndns')]);
     const orig = JSON.parse(JSON.stringify(srv));
     const draft = JSON.parse(JSON.stringify(srv));
     const LABELS = {
@@ -2083,6 +2175,8 @@
         h('div', { class: 'grid' },
           h('div', { class: 'field' }, h('label', { htmlFor: 'host' }, 'Host'), h('div', { class: 'row' }, host, h('button', { type: 'button', class: 'btn', onClick: detect }, 'Detect IP')), detectHint),
           fieldEl('ept', 'Port seen by clients', h('input', { id: 'ept', class: 'mono', inputMode: 'numeric', value: draft.endpointPort || '', placeholder: String(draft.listenPort), onInput: num('endpointPort') }), 'Leave empty unless a router forwards a different port'))),
+
+      dyndnsCard(ddns),
 
       h('section', { class: 'card', 'aria-labelledby': 'cd' },
         h('h2', { id: 'cd' }, 'Client defaults'),
@@ -2830,7 +2924,7 @@
 
       h('section', { class: 'card', 'aria-labelledby': 'bk' },
         h('h3', { id: 'bk' }, 'Backup & restore'),
-        h('p', { class: 'lead' }, 'A backup is a copy of config.json with server key, peers, tokens and settings. Keep it safe: it contains the server\'s private key, preshared keys and authenticator app secrets.'),
+        h('p', { class: 'lead' }, 'A backup is a copy of config.json with server key, peers, tokens and settings. Keep it safe: it contains the server\'s private key, preshared keys, authenticator app secrets and the Dynamic DNS update token.'),
         h('div', { class: 'actions' },
           h('a', { class: 'btn', href: '/api/v1/backup' }, 'Download backup'),
           h('button', { type: 'button', class: 'btn', onClick: () => restoreInput.click() }, 'Restore from file…'),

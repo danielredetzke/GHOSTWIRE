@@ -40,6 +40,7 @@ type Config struct {
 	SignIn  SignInConfig  `json:"signin"`
 	Updates UpdatesConfig `json:"updates"`
 	DNS     DNSConfig     `json:"dns"` // for this service's own lookups, not the peers'
+	DynDNS  DynDNSConfig  `json:"dyndns"`
 }
 
 // UpdatesConfig sets the daily check for a newer release.
@@ -438,6 +439,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("daily traffic history must be %d–%d days", minDailyDays, maxDailyDays)
 	}
 	if err := validateDNSServers(c.DNS.Servers); err != nil {
+		return err
+	}
+	if err := c.DynDNS.validate(); err != nil {
 		return err
 	}
 	if err := validateTrusted(c.Stealth.Trusted); err != nil {

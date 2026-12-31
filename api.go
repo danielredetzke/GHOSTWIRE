@@ -31,6 +31,7 @@ type App struct {
 	logw     *rotatingWriter // nil in tests
 	geo      *Geo            // nil in tests
 	updates  *Updater        // nil in tests
+	dyndns   *DynDNS         // nil in tests
 	started  time.Time
 	shutdown func()   // graceful stop; systemd restarts the service
 	webAddrs []string // the addresses the web server listens on now
@@ -195,6 +196,9 @@ func (a *App) routes() http.Handler {
 	g("PATCH /api/v1/settings", a.patchSettings)
 	g("POST /api/v1/updates/check", a.checkUpdates)
 	g("POST /api/v1/dns/test", a.dnsTest)
+	g("GET /api/v1/dyndns", a.getDynDNS)
+	g("PATCH /api/v1/dyndns", a.patchDynDNS)
+	g("POST /api/v1/dyndns/update", a.updateDynDNS)
 	g("POST /api/v1/restart", a.restart)
 	adm("GET /api/v1/tokens", a.listTokens)
 	adm("POST /api/v1/tokens", a.createToken)
@@ -380,6 +384,9 @@ func (a *App) status(w http.ResponseWriter, r *http.Request) {
 		ac.Detail = applyErr.Error()
 	}
 	checks = append(checks, ac)
+	if dc, ok := a.dyndns.HealthCheck(cfg.DynDNS); ok {
+		checks = append(checks, dc)
+	}
 	if pc, ok := a.stats.PingCheck(cfg); ok {
 		checks = append(checks, pc)
 	}
@@ -1394,6 +1401,7 @@ func (a *App) applyRuntime(c *Config) {
 	}
 	a.geo.SetEnabled(c.Stats.geoEnabled())
 	a.updates.Set(c.Updates)
+	a.dyndns.Set(c.DynDNS)
 	if a.dns != nil {
 		a.dns.Set(c.DNS)
 	}

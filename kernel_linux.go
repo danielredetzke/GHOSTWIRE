@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -375,4 +376,26 @@ func (k *linuxKernel) Down(c *Config) error {
 	}
 	errs = append(errs, removeFirewall())
 	return errors.Join(errs...)
+}
+
+// uplinkIPv6 returns the address this server is reached at over IPv6: the
+// first public address of the uplink that stays. Temporary (privacy)
+// addresses change every day, and deprecated ones are on their way out.
+func uplinkIPv6(uplink string) (netip.Addr, bool) {
+	l, err := netlink.LinkByName(uplink)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	addrs, _ := netlink.AddrList(l, netlink.FAMILY_V6)
+	for _, a := range addrs {
+		if a.Flags&(unix.IFA_F_TEMPORARY|unix.IFA_F_DEPRECATED|unix.IFA_F_TENTATIVE|unix.IFA_F_DADFAILED) != 0 {
+			continue
+		}
+		ip, ok := netip.AddrFromSlice(a.IP)
+		if !ok || !ip.Is6() || ip.Is4In6() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+			continue
+		}
+		return ip, true
+	}
+	return netip.Addr{}, false
 }

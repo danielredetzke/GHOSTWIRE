@@ -114,3 +114,6 @@ func (k *simKernel) Ping(dsts []netip.Addr, _ time.Duration) (map[netip.Addr]tim
 	}
 	return out, nil
 }
+
+// uplinkIPv6: the simulator has no public IPv6 address.
+func uplinkIPv6(string) (netip.Addr, bool) { return netip.Addr{}, false }
